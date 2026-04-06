@@ -15,7 +15,7 @@ library(tidyr)
 library(stringr)
 library(purrr)
 
-df <- read.csv("4_manualedits/final_cleandatav1.csv", stringsAsFactors = FALSE)
+df <- read.csv(here("1_data", "1_cleandatav1.csv"))
 # stringsAsFactors keeps things as strings as opposed to categories/factors
 
 #PART 1: Filtering
@@ -29,7 +29,7 @@ df_clean <- df %>%
 # 1. prepare Institution IDs
 #assume'openalex_inst_id' has  strings like "I27837315" or full URLs like "https://openalex.org/I27837315"
 
-unique_inst_ids <- df_clean %>%
+unique_inst_ids <- df %>%
   # Separate if there are multiple IDs in one cell (e.g., "ID1; ID2")
   separate_rows(authorships.institutions.id, sep = "; ") %>%
   filter(!is.na(authorships.institutions.id) & authorships.institutions.id != "") %>%
@@ -65,7 +65,7 @@ inst_geo_clean <- inst_metadata %>%
 
 # 4. join openalex country data to original dataframe
 # Define any known ghost IDs that were causing issues
-#ghost_ids <- c("I4210095130", "I4210116133")
+ghost_ids <- c("I4210095130", "I4210116133")
 
 final_geo_df <- df_clean %>%
   mutate(
@@ -74,7 +74,7 @@ final_geo_df <- df_clean %>%
     
     primary_inst_id = sapply(all_ids, function(x) {
       if (length(x) == 0) return(NA_character_) # no institution id than NA
-      #if (x[1] %in% ghost_ids && length(x) > 1) return(x[2]) # if ghost id
+      if (x[1] %in% ghost_ids && length(x) > 1) return(x[2]) # if ghost id
       return(x[1])
     })
   ) %>%
@@ -82,6 +82,10 @@ final_geo_df <- df_clean %>%
   left_join(inst_geo_clean, by = c("primary_inst_id" = "inst_id_clean")) %>%
   # Clean up: remove the helper columns before saving
   select(-all_ids)
-    
+
+# remove empty rows
+#final_geo_df_clean <- final_geo_df %>% # remove 8 rows/1870
+#  drop_na(primary_inst_id)
+
 # 5. Export the Geodata
 write.csv(final_geo_df, "3_outputs/2_addaffiliations.csv", row.names = FALSE)

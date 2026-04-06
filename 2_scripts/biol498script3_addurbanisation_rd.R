@@ -1,10 +1,10 @@
 ###
 # BIOL498 Script 3: Merged with other metadata: 1) urbanization level; 2) R&D budget
-# Last Updated: 2/12/2026
+# Last Updated: 3/20/2026
 # Author: Kelly Wu
 # Purpose of script:
-# Standardize country as key for joining income levels
-# --> Merge income, urbanisation levels and ecoregion via country
+# 1) urbanization level; 2) R&D budget
+# one to many
 ###
 
 #load packages
@@ -18,16 +18,7 @@ library(tidyr)
 
 gnipercapita <- read.csv("0_dataexploration/gnipercapita_ppp/API_NY.GNP.PCAP.PP.CD_DS2_en_csv_v2_2809.csv")
 
-# 1. Income (GDP or GNI): Categories-----
-###
-#Income notes: 
-# a). Gross Domestic Product (GDP) measures the value of goods and services produced within a country's borders, 
-# b). Gross National Income (GNI) measures the total income earned by a country's residents and businesses, regardless of where the production occurs
-# GNI = GDP + Net Income from abroad
-# Developed nations often have a higher GNI than GDP due to significant foreign investments. 
-# Developing nations with high foreign ownership may have a lower GNI than GDP.
-# c). PPP
-# Using categorical vs numeric data for income??
+# 1. Urbanisation Level 
 ####
 
 # clean gni data

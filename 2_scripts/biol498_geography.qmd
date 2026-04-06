@@ -1,0 +1,243 @@
+---
+title: "biol498_append"
+format: html
+editor: 
+author: kwu
+---
+
+```{r}
+# Load libraries
+library(openalexR)
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(purrr)
+
+library(sf)
+library(here)
+
+```
+
+```{r}
+
+df <- read.csv(here("3_outputs", "2_cleandatav1.csv"))
+# stringsAsFactors keeps things as strings as opposed to categories/factors
+
+```
+# Remove all non-primary empirical articles
+```{r}
+
+df_clean <- df %>%
+  filter(is_deleted == "TRUE") %>%
+  select(-notes)
+
+```
+
+# Perform first author institution countries join
+```{r}
+# 1. prepare Institution IDs
+#assume'openalex_inst_id' has  strings like "I27837315" or full URLs like "https://openalex.org/I27837315"
+
+unique_inst_ids <- df %>%
+  # Separate if there are multiple IDs in one cell (e.g., "ID1; ID2")
+  separate_rows(authorships.institutions.id, sep = "; ") %>%
+  filter(!is.na(authorships.institutions.id) & authorships.institutions.id != "") %>%
+  distinct(authorships.institutions.id) %>%
+  pull(authorships.institutions.id)
+
+# 2. get countries from openalex
+# oa_fetch is efficient; it will request these in bulk
+inst_metadata <- oa_fetch(
+  entity = "institutions",
+  identifier = unique_inst_ids
+)
+
+# 3. clean/rework nested OpenAlex list "Flattening"
+# OpenAlex returns a nested 'geo' list; 
+# must pull city and coordinates out
+inst_geo_clean <- inst_metadata %>%
+  # "hoist" pulls specific elements out of the 'geo' list
+  hoist(geo, 
+        "city" = "city", 
+        "lat" = "latitude", 
+        "lon" = "longitude", 
+        "country" = "country") %>%
+  # Clean up the ID for merging
+  mutate(inst_id_clean = str_extract(id, "I[0-9]+")) %>%
+  select(inst_id_clean, city, lat, lon, country, ror)
+
+# Target fetch for the problematic IDs
+#test_results <- oa_fetch(
+#  entity = "institutions", identifier = c("I4210095130", "I4210116133"), verbose = TRUE)
+#Université de Montpellier	I159885104	Montpellier	43.6125	3.8666
+#Pontificia Univ. Católica de Valparaíso	I130474213	Valparaíso	-33.0445	-71.6133
+
+# 4. join openalex country data to original dataframe
+# Define any known ghost IDs that were causing issues
+ghost_ids <- c("I4210095130", "I4210116133")
+
+final_geo_df <- df_clean %>%
+  mutate(
+    #pull all ids
+    all_ids = str_extract_all(authorships.institutions.id, "I[0-9]+"),
+    
+    primary_inst_id = sapply(all_ids, function(x) {
+      if (length(x) == 0) return(NA_character_) # no institution id than NA
+      if (x[1] %in% ghost_ids && length(x) > 1) return(x[2]) # if ghost id
+      return(x[1])
+    })
+  ) %>%
+  # Join only once
+  left_join(inst_geo_clean, by = c("primary_inst_id" = "inst_id_clean")) %>%
+  # Clean up: remove the helper columns before saving
+  select(-all_ids)
+
+# remove empty rows
+#final_geo_df_clean <- final_geo_df %>% # remove 8 rows/1870
+#  drop_na(primary_inst_id)
+
+```
+
+# add biomes to first author country
+```{r}
+
+ecoregions <- st_read(here("1_data", "Ecoregions2017", "Ecoregions2017.shp"))
+df <- final_geo_df
+
+df_cleaned <- df %>%
+  # convert coordinates to numeric
+  mutate(
+    lon = as.numeric(lon),
+    lat = as.numeric(lat)
+  ) %>%
+  # remove any rows where longitude or latitude is NA 
+  filter(!is.na(lon) & !is.na(lat))
+
+# convert your df to an sf object
+# Longitude MUST come first in the coords vector
+df_sf <- st_as_sf(df_cleaned, 
+                  coords = c("lon", "lat"), 
+                  crs = 4326, 
+                  remove = FALSE) # 4326 is the standard for GPS/WGS84
+
+# 3. Align Coordinate Reference Systems (CRS) -> ensures the points and polygons overlap 
+ecoregions <- st_transform(ecoregions, st_crs(df_sf))
+ecoregions <- st_make_valid(ecoregions) #fix any spatial errors
+ecoregions_subset <- ecoregions %>%
+  select(BIOME_NAME)
+
+# 4. Perform the spatial join
+df_with_biomes <- st_join(df_sf, ecoregions_subset, join = st_intersects)
+
+# 5. Clean up -> convert dataframe back
+sa_biomes <- df_with_biomes %>% st_drop_geometry()
+
+```
+
+# APPEND STUDY LOCATION USING DOI
+
+```{r}
+
+# original data and study location data share a DOI
+
+study_location <- read.csv(here("3_outputs", "llm_studylocation.csv"))
+
+sa_biome_sl <- left_join(sa_biomes, study_location, by = "DOI")
+
+```
+
+
+# Append study location biome
+```{r}
+df <- sa_biome_sl
+
+df_cleaned <- df %>%
+  # convert coordinates to numeric
+  mutate(
+    long_sl = as.numeric(Long_sl),
+    lat_sl = as.numeric(Lat_sl)
+  ) %>%
+  # remove any rows where longitude or latitude is NA 
+  filter(!is.na(Long_sl) & !is.na(Lat_sl))
+
+# convert your df to an sf object
+# Longitude MUST come first in the coords vector
+df_sf <- st_as_sf(df_cleaned, 
+                  coords = c("lon", "lat"), 
+                  crs = 4326, 
+                  remove = FALSE) # 4326 is the standard for GPS/WGS84
+
+# 3. Align Coordinate Reference Systems (CRS) -> ensures the points and polygons overlap 
+ecoregions <- st_transform(ecoregions, st_crs(df_sf))
+ecoregions <- st_make_valid(ecoregions) #fix any spatial errors
+ecoregions_subset <- ecoregions %>%
+  select(BIOME_NAME)
+
+# 4. Perform the spatial join
+df_with_biomes <- st_join(df_sf, ecoregions_subset, join = st_intersects)
+
+# 5. Clean up -> convert dataframe back
+final_df <- df_with_biomes %>% 
+  st_drop_geometry() %>%
+  select(-final_title.y, -final_abstract.y)
+
+
+
+write.csv(final_df, here("3_outputs", "3_sa_biomes_sl_biomes.csv"))
+
+
+```
+
+# Mapping 
+```{r}
+#install.packages(c("rnaturalearth", "rnaturalearthdata"))
+
+library(rnaturalearth)
+library(rnaturalearthdata)
+library(sf)
+library(ggplot2)
+library(viridis)
+
+# get world map
+world <- ne_countries(scale = "medium", returnclass = "sf")
+
+# biomes
+biomes_sf <- st_read(here("1_data", "Ecoregions2017", "Ecoregions2017.shp"))
+biomes_sf <- st_transform(biomes_sf, 4326)
+
+# change data to spatial object
+# Note: replace 'lon' and 'lat' with your actual column names if different
+final_sf <- st_as_sf(final_df, coords = c("lon", "lat"), crs = 4326, remove = FALSE)
+
+#| fig-width: 6
+#| fig-height: 4
+# plot map 
+ggplot() +
+  # Layer 1: The World Map
+  geom_sf(data = world, fill = "antiquewhite", color = "gray80") + 
+  
+  # Layer 2: Biome
+  geom_sf(data = biomes_sf, aes(fill = BIOME_NAME), color = NA, alpha = 0.6) +
+  
+  # Layer 3: Your Study Locations
+  geom_sf(data = final_sf, color = "blue", size = 2, alpha = 0.7) +
+  
+  # formatting
+  scale_color_viridis_d(option = "plasma") + # Use _d for discrete Biome categories
+  theme_minimal() +
+  labs(
+    title = "Global Distribution of Urban Ecosystems Research",
+    color = "Author Affiliation"
+  ) +
+  theme(legend.position = "bottom")
+
+```
+
+# sankey graph
+
+```{r}
+
+
+
+
+```

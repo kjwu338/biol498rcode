@@ -1,0 +1,172 @@
+---
+title: "1a"
+format: html
+editor: visual
+---
+
+```{r}
+
+# basic libraries
+library(here)
+
+```
+
+## 1a. How have research hotspots and thematic priorities shifted between 1997-2025
+
+# 1aa. Bibliometric Sankey Graph
+The follow code block uses bibliometrix to access how research has shifted based on publications in Urban Ecology
+
+Specific Functions: 
+thematicEvolution & thematicMap
+-> Performs thematic evolution analysis based on co-word network analysis and clustering. 
+
+
+Based on Cobo, M. J., Lopez-Herrera, A. G., Herrera-Viedma, E., & Herrera, F. (2011). An approach for detecting, quantifying, and visualizing the evolution of a research field: A practical application to the fuzzy sets theory field. Journal of Informetrics, 5(1), 146-166
+
+1. Collect raw data: query including descriptive keywords on topic
+2. Select type of item to analyze eg. author keywords, journal keywords, indexing keywords
+3. Extract of relevant info from raw data eg. co-occurence frequency of two keywords extracted from the corpus of documents: # number of documents where they appeared together
+4. Calculation of similarities between items based on the information in 3rd step: Similarity index
+
+5. Clustering to locate subgroups of keywords that are strong linked to each other and which correspond to centeres of interest or to research projects. 
+
+
+```{r}
+
+## libraries
+library(dplyr)
+library(tidytext)
+library(bibliometrix)
+library(stringr)
+
+# load data
+df_raw <- read.csv(here("3_outputs","2_cleandatav1.csv"), stringsAsFactors = FALSE)
+
+df_clean <- df_raw %>%
+  filter(is_deleted == "TRUE") 
+
+# clean and prep
+M <- df_clean %>%
+  mutate(
+    
+    # clean out special characters
+    Author.Keywords = iconv(Author.Keywords, from = "UTF-8", to = "ASCII", sub = ""),
+    
+    DE = str_trim(toupper(Author.Keywords)),
+    
+    
+    # Use regex to replace variations
+    # \\b ensures replacement of the whole word
+    DE = str_replace_all(DE, "\\bURBANISATION\\b", "URBANIZATION"),
+    DE = str_replace_all(DE, "\\bWETLANDS\\b", "WETLAND"),
+    DE = str_replace_all(DE, "\\bNATURE BASED SOLUTIONS\\b", "NATURE-BASED SOLUTIONS"),
+    DE = str_replace_all(DE, "\\bNATURE-BASED SOLUTION\\b", "NATURE-BASED SOLUTIONS"),
+    
+    # FILTERS BELOW: 
+    # depending on how you filter, you are going to get different calculations and connections
+    
+    # Remove urban
+    DE = str_replace_all(DE, "\\bURBAN\\b", ""),
+    DE = str_replace_all(DE, "; ;", ";"),
+    DE = str_trim(DE),
+    
+    # Consolidate terms
+    DE = str_replace_all(DE, "\\bURBAN BIODIVERSITY\\b", "BIODIVERSITY"),
+    
+    # 4. Standardize Ecology
+    #DE = str_replace_all(DE, "\\bURBAN ECOLOGY\\b", "ECOLOGY"),
+    #DE = str_replace_all(DE, "\\bURBANIZATION ECOLOGY\\b", "ECOLOGY"),
+    #DE = str_replace_all(DE, "\\bURBAN WILDLIFE\\b", "WILDLIFE"),
+    #DE = str_replace_all(DE, "\\bURBAN BIRDS\\b", "BIRDS"),
+    
+    PY = as.numeric(final_year),
+    TC = as.numeric(ifelse(is.na(openalex_cites), 0, openalex_cites)),
+    DB = "GENERIC", AU = "UNKNOWN", TI = "UNKNOWN", SO = "UNKNOWN",
+    SR = paste0("ID_", row_number()), 
+    UT = paste0("ID_", row_number())
+  ) %>%
+  select(DE, PY, TC, DB, AU, TI, SO, SR, UT)
+
+# Convert to the specific class bibliometrix needs
+M <- as.data.frame(M)
+class(M) <- c("bibliometrixDB", "data.frame")
+
+# Divide into three years phases: 1) Start to 2014 2) 2015 to 2019 3) 2020 to Present
+my_cutoffs <- c(2014, 2019)
+
+# thematic evolution
+# performs a co-word analysis 
+# calculated based on inclusion index (similarity) between a cluster in time T and cluster in time T + 1, # if many keywords persist from one period to the next a edge is drawn between them
+nexus <- thematicEvolution(M, # dataframe
+                           field = "DE", # object for evolution math
+                           years = my_cutoffs, # cutoff points
+                           n = 250,      # top # of words
+                           minFreq = 2) # increase minFreq to ignore noise
+
+
+plotThematicEvolution(nexus$Nodes, 
+                      nexus$Edges,
+                      measure = "inclusion")
+
+nexus <- thematicEvolution(M, # dataframe
+                           field = "DE", # object for evolution math
+                           years = my_cutoffs, # cutoff points
+                           n = 100,      # top # of words
+                           minFreq = 10) # increase minFreq to ignore noise
+
+## 1a plot: sankey diagram, evolution of topics
+plotThematicEvolution(nexus$Nodes, 
+                      nexus$Edges,
+                      measure = "inclusion")
+
+#how to interpret: 
+
+# Boxes = Nodes
+# label on box is the keyword with highest centrality
+# height of box indicates number of papers associated with that theme in that specific time period
+
+# Edges = lines
+# strength of connection
+# convergence
+# splitting = specialization
+
+# themes that flow straight across time are stable
+
+# mod n and minFreq (more = major themes)
+
+# highlight emerging/declining themes
+# thematic map
+thematicMap(M, 
+            field = "DE", 
+            n = 250, 
+            minfreq = 5, 
+            size = 0.5, 
+            repel = TRUE) # use geom_label_repel
+
+
+
+
+```
+Why does the entire Sankey change when I remove one word? 
+- When you remove one big word like "Urban", the math changes and therefore the map has to reorganize
+
+If it changes everytime, how do I know what the evolution is? 
+Look for structural stability; a hotspot remains a cohensive cluster regardless of the urban. eg. biodiversity, ecosystem service
+
+Thick horizontal paths
+
+Compare and constrast: 
+V1: Low minFreq eg. 2 and high n = 250
+V2: High minFre eg. 10 and lower n = 100
+- Themes in both are true priorities
+
+
+#1ab. OpenAlex themes
+Top 10 words from OpenAlex overtime per year
+```{r}
+topics <- as.data.frame(table(df_clean$openalex_topic))
+length(unique(df_clean$openalex_topic))
+
+# group topics into less categories
+
+```
